@@ -24,7 +24,8 @@
 //   - BUY all cash when the close breaks above the high of the previous
 //     120 closes by >= 0.05% AND the high/low range of the last 60 closes
 //     is >= 1.0% wide, after 240 bars of history, and equity is still
-//     above $975 (a 2.5% drawdown guard).
+//     above $975 (a 2.5% drawdown guard) — and the pool is deep enough
+//     that the buy's own price impact stays under 50 bps.
 //   - While holding, SELL everything on take-profit, trailing stop or
 //     hard stop; a sell whose fill is not seen is retried on the next
 //     bar, so a rejected order never strands the exit.
@@ -47,6 +48,11 @@ const TRAILING_STOP_BPS = 100; // exit 1.0% below the peak close
 const HARD_STOP_BPS = 200; // exit 2.0% below the entry fill
 const COOLDOWN_BARS = 30; // bars to sit out after a full exit
 const MAX_SLIPPAGE_BPS = 300; // 3% from the latest close
+const MAX_IMPACT_BPS = 50n; // skip a buy when the pool is too thin for it:
+// a $1,000 buy normally pays 7-14 bps of impact at this pool's depth,
+// so above 50 bps the book has collapsed and the fill would be bad.
+// (Checked against the latest close's depth; the next open's depth is
+// unknown when deciding, so this is a guard, not a forecast.)
 const MIN_EQUITY_MICRO = 975_000_000n; // $975: stop opening new trades
 const MIN_NOTIONAL_MICRO = 1_000_000n; // 1 USDC
 
@@ -152,6 +158,9 @@ function onBatch(state: BarsState, batch: Batch): OrderInput[] {
   const rangeWide = rangeHi * 10000n >= rangeLo * BigInt(10000 + RANGE_MIN_BPS);
 
   if (brokeOut && rangeWide) {
+    // Thin-book guard: don't chase a breakout into a collapsed pool.
+    const impact = state.impactBps(SYMBOL, state.cash);
+    if (impact !== null && impact > MAX_IMPACT_BPS) return [];
     return [{ side: 'buy', symbol: SYMBOL, notional_quote_units: state.cash, max_slippage_bps: MAX_SLIPPAGE_BPS }];
   }
   return [];
